@@ -135,7 +135,7 @@ assets (fonts, JS libs, CSS) are loaded from the bundle.
 
 ## Licensing
 
-- Application source: MIT (or your choice)
+- Application source: MIT 
 - markdown-it, markdown-it-task-lists, markdown-it-anchor, markdown-it-footnote: MIT
 - highlight.js: BSD-3-Clause
 - EB Garamond, Inter, JetBrains Mono: SIL Open Font License 1.1
