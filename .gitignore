@@ -1,11 +1,7 @@
-# Rust
+# Rust build output
 src-tauri/target/
 src-tauri/gen/
 **/*.rs.bk
-
-# Pre-built binaries (kept out of git; delivered via release/SendUserFile)
-MarkdownViewer.exe
-MarkdownViewer-Setup.exe
 
 # OS
 .DS_Store
@@ -16,6 +12,6 @@ Thumbs.db
 .idea/
 *.swp
 
-# Node — none required, but ignore just in case
+# Node (only used for tauri-cli, no project package.json)
 node_modules/
 package-lock.json

@@ -1,0 +1,75 @@
+name: Build Windows
+
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "src/**"
+      - "src-tauri/**"
+      - "scripts/**"
+      - ".github/workflows/build-windows.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache cargo registry & build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('src-tauri/Cargo.lock') }}
+
+      - name: Setup Node (for tauri-cli convenience)
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Pillow
+        run: pip install Pillow
+
+      - name: Generate icons
+        run: python scripts/make_icons.py
+
+      - name: Install Tauri CLI
+        run: cargo install tauri-cli --version "^2.0" --locked
+
+      - name: Build
+        run: cargo tauri build
+
+      - name: Stage artifacts
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp src-tauri/target/release/markdown-viewer.exe dist/MarkdownViewer.exe
+          cp src-tauri/target/release/bundle/nsis/*-setup.exe dist/MarkdownViewer-Setup.exe || true
+
+      - name: Upload standalone .exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: MarkdownViewer-exe
+          path: dist/MarkdownViewer.exe
+          if-no-files-found: error
+
+      - name: Upload NSIS installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: MarkdownViewer-Setup
+          path: dist/MarkdownViewer-Setup.exe
+          if-no-files-found: warn

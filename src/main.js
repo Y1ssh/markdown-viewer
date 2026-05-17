@@ -6,7 +6,6 @@
   const invoke = tauri.core ? tauri.core.invoke : (tauri.invoke || null);
   const event = tauri.event || null;
   const dialog = tauri.dialog || null;
-  const tauriWindow = tauri.window || null;
 
   // -------- Markdown setup --------
   const md = window.markdownit({
@@ -20,7 +19,7 @@
           return '<pre class="hljs"><code>' +
             window.hljs.highlight(str, { language: lang, ignoreIllegals: true }).value +
             '</code></pre>';
-        } catch (_) { /* fall through */ }
+        } catch (_) {}
       }
       try {
         return '<pre class="hljs"><code>' +
@@ -45,24 +44,24 @@
   if (window.markdownitFootnote) md.use(window.markdownitFootnote);
 
   // -------- State --------
+  // tabs: [{ id, path, contents, dirty, mode, saveTimer }]
   const state = {
-    path: null,
-    contents: '',
-    dirty: false,
-    mode: 'preview', // 'preview' | 'editor'
-    saveTimer: null,
+    tabs: [],
+    activeId: null,
+    nextId: 1,
   };
+  const STORAGE_KEY = 'mdviewer.session.v1';
 
   const $preview = document.getElementById('preview');
   const $editor  = document.getElementById('editor');
-  const $filename = document.getElementById('filename');
+  const $tabs    = document.getElementById('tabs');
+  const $btnNewTab = document.getElementById('btn-new-tab');
   const $btnPreview = document.getElementById('btn-preview');
   const $btnEdit    = document.getElementById('btn-edit');
   const $btnOpen    = document.getElementById('btn-open');
   const $btnCopy    = document.getElementById('btn-copy');
   const $btnCopyCaret = document.getElementById('btn-copy-caret');
   const $copyMenu   = document.getElementById('copy-menu');
-  const $copyLabel  = document.getElementById('copy-label');
   const $btnReload  = document.getElementById('btn-reload');
   const $btnMin     = document.getElementById('btn-min');
   const $btnMax     = document.getElementById('btn-max');
@@ -70,36 +69,149 @@
   const $toast      = document.getElementById('toast');
   const $dropOverlay = document.getElementById('drop-overlay');
 
-  // -------- Rendering --------
-  function render() {
-    $preview.innerHTML = md.render(state.contents || '');
+  // -------- Helpers --------
+  function activeTab() {
+    return state.tabs.find(t => t.id === state.activeId) || null;
   }
 
-  function setMode(mode) {
-    state.mode = mode;
-    if (mode === 'preview') {
+  function basename(path) {
+    if (!path) return null;
+    return path.split(/[\\/]/).pop().replace(/\.(md|markdown|mdown|mkd|txt)$/i, '');
+  }
+
+  function tabLabel(tab) {
+    return basename(tab.path) || 'Untitled';
+  }
+
+  // -------- Rendering --------
+  function renderActive() {
+    const tab = activeTab();
+    if (!tab) {
+      $preview.innerHTML = '';
+      $editor.value = '';
+      return;
+    }
+    if (tab.mode === 'preview') {
       $preview.hidden = false;
       $editor.hidden = true;
+      $preview.innerHTML = md.render(tab.contents || '');
       $btnPreview.classList.add('active');
       $btnEdit.classList.remove('active');
-      render();
     } else {
       $preview.hidden = true;
       $editor.hidden = false;
-      $editor.value = state.contents;
+      $editor.value = tab.contents || '';
       $btnEdit.classList.add('active');
       $btnPreview.classList.remove('active');
-      setTimeout(() => $editor.focus(), 0);
     }
   }
 
-  function updateFilename() {
-    if (!state.path) {
-      $filename.textContent = state.dirty ? 'Untitled •' : 'Untitled';
+  function renderTabs() {
+    $tabs.innerHTML = '';
+    for (const tab of state.tabs) {
+      const el = document.createElement('div');
+      el.className = 'tab' + (tab.id === state.activeId ? ' active' : '');
+      el.setAttribute('role', 'tab');
+      el.setAttribute('aria-selected', tab.id === state.activeId ? 'true' : 'false');
+      el.dataset.id = String(tab.id);
+
+      const label = document.createElement('span');
+      label.className = 'tab-label';
+      label.textContent = tabLabel(tab) + (tab.dirty ? ' •' : '');
+      label.title = tab.path || 'Untitled';
+
+      const close = document.createElement('button');
+      close.className = 'tab-close';
+      close.setAttribute('aria-label', 'Close tab');
+      close.innerHTML = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>';
+
+      el.appendChild(label);
+      el.appendChild(close);
+
+      el.addEventListener('click', (e) => {
+        if (e.target.closest('.tab-close')) return;
+        if (e.button === 1) return; // handled below
+        activate(tab.id);
+      });
+      el.addEventListener('auxclick', (e) => {
+        if (e.button === 1) closeTab(tab.id);
+      });
+      close.addEventListener('click', (e) => {
+        e.stopPropagation();
+        closeTab(tab.id);
+      });
+
+      $tabs.appendChild(el);
+    }
+  }
+
+  function renderAll() {
+    renderTabs();
+    renderActive();
+    persistSession();
+  }
+
+  // -------- Tab ops --------
+  function newTab({ path = null, contents = '', activate: doActivate = true } = {}) {
+    const tab = {
+      id: state.nextId++,
+      path,
+      contents,
+      dirty: false,
+      mode: 'preview',
+      saveTimer: null,
+    };
+    state.tabs.push(tab);
+    if (doActivate) state.activeId = tab.id;
+    renderAll();
+    return tab;
+  }
+
+  function activate(id) {
+    if (state.activeId === id) return;
+    state.activeId = id;
+    renderAll();
+  }
+
+  function closeTab(id) {
+    const idx = state.tabs.findIndex(t => t.id === id);
+    if (idx < 0) return;
+    const tab = state.tabs[idx];
+    if (tab.dirty && tab.path) {
+      // best-effort save before closing a tracked dirty tab
+      invoke('write_file', { path: tab.path, contents: tab.contents }).catch(() => {});
+    }
+    state.tabs.splice(idx, 1);
+    if (state.activeId === id) {
+      const next = state.tabs[idx] || state.tabs[idx - 1] || null;
+      state.activeId = next ? next.id : null;
+    }
+    if (state.tabs.length === 0) {
+      newTab({ contents: welcomeText() });
       return;
     }
-    const name = state.path.split(/[\\/]/).pop().replace(/\.(md|markdown)$/i, '');
-    $filename.textContent = state.dirty ? name + ' •' : name;
+    renderAll();
+  }
+
+  function nextTab(dir) {
+    if (state.tabs.length === 0) return;
+    const idx = state.tabs.findIndex(t => t.id === state.activeId);
+    const n = state.tabs.length;
+    const target = state.tabs[((idx + dir) % n + n) % n];
+    activate(target.id);
+  }
+
+  function jumpTo(index) {
+    if (index < 1 || index > state.tabs.length) return;
+    activate(state.tabs[index - 1].id);
+  }
+
+  function setMode(mode) {
+    const tab = activeTab();
+    if (!tab) return;
+    tab.mode = mode;
+    renderActive();
+    if (mode === 'editor') setTimeout(() => $editor.focus(), 0);
   }
 
   function showToast(msg) {
@@ -118,39 +230,47 @@
     if (!dialog) { showToast('File dialog unavailable'); return; }
     try {
       const selected = await dialog.open({
-        multiple: false,
+        multiple: true,
         filters: [{ name: 'Markdown', extensions: ['md', 'markdown', 'mdown', 'mkd', 'txt'] }],
       });
       if (!selected) return;
-      const path = Array.isArray(selected) ? selected[0] : selected;
-      await loadPath(path);
+      const paths = Array.isArray(selected) ? selected : [selected];
+      for (const p of paths) await openPathInTab(p);
     } catch (e) {
       console.error(e);
       showToast('Could not open file');
     }
   }
 
-  async function loadPath(path) {
+  async function openPathInTab(path) {
+    const existing = state.tabs.find(t => t.path === path);
+    if (existing) { activate(existing.id); return; }
     try {
       const contents = await invoke('read_file', { path });
-      state.path = path;
-      state.contents = contents;
-      state.dirty = false;
-      updateFilename();
-      if (state.mode === 'editor') $editor.value = contents;
-      render();
+      const tab = activeTab();
+      if (tab && !tab.path && !tab.dirty && state.tabs.length === 1) {
+        // Reuse the empty starter tab
+        tab.path = path;
+        tab.contents = contents;
+        tab.dirty = false;
+        renderAll();
+      } else {
+        newTab({ path, contents });
+      }
     } catch (e) {
       console.error(e);
       showToast('Failed to read file');
     }
   }
 
-  async function saveFile() {
-    if (!state.path) return saveFileAs();
+  async function saveActive() {
+    const tab = activeTab();
+    if (!tab) return;
+    if (!tab.path) return saveActiveAs();
     try {
-      await invoke('write_file', { path: state.path, contents: state.contents });
-      state.dirty = false;
-      updateFilename();
+      await invoke('write_file', { path: tab.path, contents: tab.contents });
+      tab.dirty = false;
+      renderTabs();
       showToast('Saved');
     } catch (e) {
       console.error(e);
@@ -158,18 +278,19 @@
     }
   }
 
-  async function saveFileAs() {
-    if (!dialog) { showToast('Save dialog unavailable'); return; }
+  async function saveActiveAs() {
+    const tab = activeTab();
+    if (!tab || !dialog) return;
     try {
       const selected = await dialog.save({
-        defaultPath: state.path || 'untitled.md',
+        defaultPath: tab.path || (tabLabel(tab) + '.md'),
         filters: [{ name: 'Markdown', extensions: ['md'] }],
       });
       if (!selected) return;
-      await invoke('write_file', { path: selected, contents: state.contents });
-      state.path = selected;
-      state.dirty = false;
-      updateFilename();
+      await invoke('write_file', { path: selected, contents: tab.contents });
+      tab.path = selected;
+      tab.dirty = false;
+      renderAll();
       showToast('Saved');
     } catch (e) {
       console.error(e);
@@ -177,42 +298,104 @@
     }
   }
 
-  function newFile() {
-    state.path = null;
-    state.contents = '';
-    state.dirty = false;
-    updateFilename();
-    if (state.mode === 'editor') $editor.value = '';
-    render();
+  async function reloadActive() {
+    const tab = activeTab();
+    if (!tab || !tab.path) return;
+    try {
+      const contents = await invoke('read_file', { path: tab.path });
+      tab.contents = contents;
+      tab.dirty = false;
+      renderAll();
+    } catch (e) {
+      showToast('Reload failed');
+    }
   }
 
-  function scheduleAutoSave() {
-    if (!state.path) return;
-    clearTimeout(state.saveTimer);
-    state.saveTimer = setTimeout(() => {
-      if (state.dirty && state.path) saveFile();
+  function scheduleAutoSave(tab) {
+    if (!tab.path) return;
+    clearTimeout(tab.saveTimer);
+    tab.saveTimer = setTimeout(() => {
+      if (tab.dirty && tab.path) {
+        invoke('write_file', { path: tab.path, contents: tab.contents })
+          .then(() => { tab.dirty = false; renderTabs(); persistSession(); })
+          .catch(() => {});
+      }
     }, 500);
   }
 
   // -------- Copy --------
   async function copyMarkdown() {
+    const tab = activeTab();
     try {
-      await navigator.clipboard.writeText(state.contents);
+      await navigator.clipboard.writeText(tab ? tab.contents : '');
       showToast('Copied Markdown');
-    } catch (_) { showToast('Copy failed'); }
+    } catch { showToast('Copy failed'); }
   }
   async function copyHtml() {
+    const tab = activeTab();
     try {
-      await navigator.clipboard.writeText(md.render(state.contents));
+      await navigator.clipboard.writeText(tab ? md.render(tab.contents) : '');
       showToast('Copied HTML');
-    } catch (_) { showToast('Copy failed'); }
+    } catch { showToast('Copy failed'); }
   }
 
-  // -------- Wire up events --------
+  // -------- Session persistence --------
+  function persistSession() {
+    try {
+      const payload = {
+        activeId: state.activeId,
+        tabs: state.tabs.map(t => ({
+          id: t.id, path: t.path, contents: t.path ? null : t.contents, mode: t.mode,
+        })),
+        nextId: state.nextId,
+      };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    } catch {}
+  }
+
+  async function restoreSession() {
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null'); } catch {}
+    if (!saved || !Array.isArray(saved.tabs) || saved.tabs.length === 0) return false;
+    state.nextId = saved.nextId || 1;
+    for (const t of saved.tabs) {
+      if (t.path) {
+        try {
+          const contents = await invoke('read_file', { path: t.path });
+          state.tabs.push({ id: t.id, path: t.path, contents, dirty: false, mode: t.mode || 'preview', saveTimer: null });
+        } catch {}
+      } else if (t.contents) {
+        state.tabs.push({ id: t.id, path: null, contents: t.contents, dirty: false, mode: t.mode || 'preview', saveTimer: null });
+      }
+    }
+    if (state.tabs.length === 0) return false;
+    state.activeId = saved.activeId && state.tabs.find(x => x.id === saved.activeId)
+      ? saved.activeId : state.tabs[0].id;
+    renderAll();
+    return true;
+  }
+
+  // -------- Welcome --------
+  function welcomeText() {
+    return [
+      '# Markdown Viewer',
+      '',
+      'Open a `.md` file with **Ctrl+O**, drop one onto this window, or paste your own.',
+      '',
+      'Toggle the editor with the `</>` icon (or **Ctrl+E**). Open a new tab with **Ctrl+T**.',
+      '',
+      '---',
+      '',
+      '> A reading surface for Markdown — cream, coral, and warm grays.',
+    ].join('\n');
+  }
+
+  // -------- Wire up --------
   $btnPreview.addEventListener('click', () => setMode('preview'));
   $btnEdit.addEventListener('click', () => setMode('editor'));
   $btnOpen.addEventListener('click', openFile);
-  $btnReload.addEventListener('click', () => { if (state.path) loadPath(state.path); });
+  $btnReload.addEventListener('click', reloadActive);
+  $btnNewTab.addEventListener('click', () => newTab({ contents: '' }));
   $btnCopy.addEventListener('click', copyMarkdown);
   $btnCopyCaret.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -233,10 +416,12 @@
   $btnClose.addEventListener('click', () => invoke && invoke('close_window'));
 
   $editor.addEventListener('input', () => {
-    state.contents = $editor.value;
-    state.dirty = true;
-    updateFilename();
-    scheduleAutoSave();
+    const tab = activeTab();
+    if (!tab) return;
+    tab.contents = $editor.value;
+    tab.dirty = true;
+    renderTabs();
+    scheduleAutoSave(tab);
   });
 
   // Keyboard shortcuts
@@ -244,76 +429,55 @@
     const mod = e.ctrlKey || e.metaKey;
     if (!mod) return;
     const k = e.key.toLowerCase();
+
     if (k === 'o') { e.preventDefault(); openFile(); }
-    else if (k === 's' && e.shiftKey) { e.preventDefault(); saveFileAs(); }
-    else if (k === 's') { e.preventDefault(); saveFile(); }
-    else if (k === 'n') { e.preventDefault(); newFile(); }
-    else if (k === '1') { e.preventDefault(); setMode('preview'); }
-    else if (k === '2') { e.preventDefault(); setMode('editor'); }
-    else if (k === 'e') { e.preventDefault(); setMode(state.mode === 'preview' ? 'editor' : 'preview'); }
+    else if (k === 's' && e.shiftKey) { e.preventDefault(); saveActiveAs(); }
+    else if (k === 's') { e.preventDefault(); saveActive(); }
+    else if (k === 'n' || k === 't') { e.preventDefault(); newTab({ contents: '' }); }
+    else if (k === 'w') { e.preventDefault(); if (activeTab()) closeTab(state.activeId); }
+    else if (k === 'tab') { e.preventDefault(); nextTab(e.shiftKey ? -1 : 1); }
+    else if (k === 'p' && e.shiftKey) { e.preventDefault(); setMode('preview'); }
+    else if (k === 'e') { e.preventDefault(); const t = activeTab(); if (t) setMode(t.mode === 'preview' ? 'editor' : 'preview'); }
+    else if (/^[1-9]$/.test(k)) { e.preventDefault(); jumpTo(parseInt(k, 10)); }
   });
 
-  // Drag & drop — use Tauri event for file paths (HTML5 dragover for visual feedback)
+  // Drag & drop overlay
   let dragCounter = 0;
-  window.addEventListener('dragenter', (e) => {
-    e.preventDefault();
-    dragCounter++;
-    $dropOverlay.hidden = false;
-  });
+  window.addEventListener('dragenter', (e) => { e.preventDefault(); dragCounter++; $dropOverlay.hidden = false; });
   window.addEventListener('dragover', (e) => e.preventDefault());
   window.addEventListener('dragleave', () => {
     dragCounter = Math.max(0, dragCounter - 1);
     if (dragCounter === 0) $dropOverlay.hidden = true;
   });
-  window.addEventListener('drop', (e) => {
-    e.preventDefault();
-    dragCounter = 0;
-    $dropOverlay.hidden = true;
-  });
+  window.addEventListener('drop', (e) => { e.preventDefault(); dragCounter = 0; $dropOverlay.hidden = true; });
 
   // Tauri file-drop event (v2)
   if (event) {
     event.listen('tauri://drag-drop', async (e) => {
       $dropOverlay.hidden = true;
       const paths = (e && e.payload && e.payload.paths) || [];
-      if (paths.length > 0) await loadPath(paths[0]);
+      for (const p of paths) await openPathInTab(p);
     });
     event.listen('tauri://drag-over', () => { $dropOverlay.hidden = false; });
     event.listen('tauri://drag-leave', () => { $dropOverlay.hidden = true; });
-    // Legacy v1 event names — harmless to also listen
     event.listen('tauri://file-drop', async (e) => {
       $dropOverlay.hidden = true;
-      const paths = (e && e.payload) || [];
-      const arr = Array.isArray(paths) ? paths : paths.paths || [];
-      if (arr.length > 0) await loadPath(arr[0]);
+      const payload = (e && e.payload) || [];
+      const arr = Array.isArray(payload) ? payload : payload.paths || [];
+      for (const p of arr) await openPathInTab(p);
     });
+    // Opened via command-line argument or file association
     event.listen('open-file', async (e) => {
       const p = e?.payload;
-      if (p && p.path) {
-        state.path = p.path;
-        state.contents = p.contents || '';
-        state.dirty = false;
-        updateFilename();
-        if (state.mode === 'editor') $editor.value = state.contents;
-        render();
-      }
+      if (p && p.path) await openPathInTab(p.path);
     });
   }
 
-  // -------- Initial state --------
-  const welcome = [
-    '# Markdown Viewer',
-    '',
-    'Open a `.md` file with **Ctrl+O**, drop one onto this window, or paste your own.',
-    '',
-    'Toggle the editor with the </> icon (or **Ctrl+2**).',
-    '',
-    '---',
-    '',
-    '> A reading surface for Markdown — cream, coral, and warm grays.',
-  ].join('\n');
-
-  state.contents = welcome;
-  updateFilename();
-  render();
+  // -------- Boot --------
+  (async () => {
+    const restored = await restoreSession();
+    if (!restored) {
+      newTab({ contents: welcomeText() });
+    }
+  })();
 })();

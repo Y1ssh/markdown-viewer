@@ -2,6 +2,18 @@ use serde::Serialize;
 use std::path::PathBuf;
 use tauri::{Emitter, Manager};
 
+// Prefer the discrete GPU on hybrid-GPU laptops (NVIDIA Optimus / AMD switchable).
+// These exported symbols are read by the vendor drivers at process load time.
+#[cfg(target_os = "windows")]
+#[no_mangle]
+#[used]
+pub static NvOptimusEnablement: u32 = 1;
+
+#[cfg(target_os = "windows")]
+#[no_mangle]
+#[used]
+pub static AmdPowerXpressRequestHighPerformance: u32 = 1;
+
 #[derive(Serialize, Clone)]
 struct OpenFilePayload {
     path: String,

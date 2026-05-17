@@ -97,18 +97,13 @@ button:focus-visible {
   gap: 4px;
 }
 
-.title-text {
+.title-brand {
   margin-left: 12px;
-  font-size: 14px;
-  color: var(--muted);
-  display: flex;
-  align-items: center;
-  gap: 8px;
+  font-size: 13px;
+  color: var(--muted-soft);
+  letter-spacing: 0.2px;
   -webkit-user-select: none;
 }
-
-.title-text .dot { color: var(--muted-soft); }
-.title-text .ext { color: var(--muted-soft); font-size: 12px; letter-spacing: 0.4px; }
 
 .icon-btn {
   width: 32px;
@@ -189,9 +184,104 @@ button:focus-visible {
 }
 .copy-menu button:hover { background: var(--hairline-soft); color: var(--ink); }
 
+/* ---------- Tabstrip ---------- */
+.tabstrip {
+  height: 36px;
+  background: var(--canvas);
+  border-bottom: 1px solid var(--hairline-soft);
+  display: flex;
+  align-items: stretch;
+  padding: 0 6px;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.tabs {
+  display: flex;
+  align-items: stretch;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.tabs::-webkit-scrollbar { display: none; }
+
+.tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  margin: 4px 2px 0;
+  padding: 0 6px 0 12px;
+  border-radius: 6px 6px 0 0;
+  font-size: 13px;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid transparent;
+  border-bottom: none;
+  cursor: pointer;
+  max-width: 220px;
+  min-width: 80px;
+  flex-shrink: 0;
+  transition: background 150ms ease-out, color 150ms ease-out;
+}
+
+.tab:hover { background: var(--hairline-soft); color: var(--ink); }
+
+.tab.active {
+  background: var(--surface);
+  color: var(--ink);
+  border-color: var(--hairline);
+  position: relative;
+}
+.tab.active::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 1px;
+  background: var(--surface);
+}
+
+.tab-label {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  color: var(--muted-soft);
+  flex-shrink: 0;
+  transition: background 150ms ease-out, color 150ms ease-out;
+}
+.tab-close:hover { background: var(--hairline); color: var(--ink); }
+
+.new-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin: 4px 4px 0 4px;
+  border-radius: 6px;
+  color: var(--muted);
+  flex-shrink: 0;
+  transition: background 150ms ease-out, color 150ms ease-out;
+}
+.new-tab-btn:hover { background: var(--hairline-soft); color: var(--ink); }
+
 /* ---------- Main / surface ---------- */
 #main {
-  height: calc(100vh - 48px);
+  height: calc(100vh - 48px - 36px);
   overflow-y: auto;
   overflow-x: hidden;
   background: var(--canvas);
@@ -421,7 +511,7 @@ button:focus-visible {
 /* ---------- Drag-and-drop overlay ---------- */
 .drop-overlay {
   position: fixed;
-  inset: 48px 0 0 0;
+  inset: 84px 0 0 0;
   background: rgba(250, 249, 245, 0.92);
   border: 2px dashed var(--accent);
   display: flex;
