@@ -1,0 +1,17 @@
+# Rust
+src-tauri/target/
+src-tauri/gen/
+**/*.rs.bk
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editor
+.vscode/
+.idea/
+*.swp
+
+# Node — none required, but ignore just in case
+node_modules/
+package-lock.json
