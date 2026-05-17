@@ -3,6 +3,10 @@ src-tauri/target/
 src-tauri/gen/
 **/*.rs.bk
 
+# Pre-built binaries (kept out of git; delivered via release/SendUserFile)
+MarkdownViewer.exe
+MarkdownViewer-Setup.exe
+
 # OS
 .DS_Store
 Thumbs.db
