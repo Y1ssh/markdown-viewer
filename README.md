@@ -44,35 +44,67 @@ The frontend is plain HTML/CSS/JS in `src/` — no bundler. The `devUrl` in
 fetched because we ship `frontendDist: ../src`. Tauri serves files directly
 from `src/`, so just refresh the window after edits.
 
+## Pre-built binaries
+
+This repo ships pre-built x64 Windows binaries (unsigned, ~3.5 MB):
+
+- **`MarkdownViewer.exe`** — standalone executable, double-click to run, no install needed.
+- **`MarkdownViewer-Setup.exe`** — NSIS installer with Start Menu shortcut and `.md` file association.
+
+Both are listed in `.gitignore` (binaries don't belong in git history). They're produced by the build commands below and delivered out-of-band.
+
+If Windows SmartScreen warns on first run, click **More info → Run anyway** — expected for an unsigned personal build.
+
 ## Build a release binary
+
+### On Windows
 
 ```bash
 cargo tauri build
 ```
 
-Output (Windows):
+Output:
 
 - `src-tauri/target/release/markdown-viewer.exe` — standalone executable
-- `src-tauri/target/release/bundle/msi/*.msi` — MSI installer
 - `src-tauri/target/release/bundle/nsis/*.exe` — NSIS installer
 
-The NSIS installer asks during install whether to register `.md` as a default
-handler (`fileAssociations` in `tauri.conf.json`).
+The NSIS installer registers `.md` as a default handler when run
+(`fileAssociations` in `tauri.conf.json`).
 
-### Cross-compiling from Linux/macOS
+### Cross-compiling from Linux (cargo-xwin)
 
-This repo was scaffolded in a Linux container, which can't reliably produce a
-Windows `.exe`. Build on Windows, or use GitHub Actions
-(`windows-latest` runner) with:
+This works reliably with `cargo-xwin`, which downloads the Microsoft Windows
+SDK headers and uses LLVM's `lld-link` as the linker. Tested on Ubuntu 24.04.
 
-```yaml
-- run: cargo tauri build
+```bash
+# One-time setup
+sudo apt install -y clang lld llvm nsis           # nsis is only needed for the installer bundle
+rustup target add x86_64-pc-windows-msvc
+cargo install cargo-xwin --locked
+cargo install tauri-cli --version "^2.0" --locked
+
+# Standalone exe only (fastest)
+cd src-tauri && cargo xwin build --release --target x86_64-pc-windows-msvc
+# → src-tauri/target/x86_64-pc-windows-msvc/release/markdown-viewer.exe
+
+# Full bundle including NSIS installer
+cargo tauri build --runner cargo-xwin --target x86_64-pc-windows-msvc
+# → src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
 ```
+
+First run downloads ~700 MB of Windows SDK headers (cached under
+`~/.cache/cargo-xwin`). Subsequent builds finish in ~80 s.
+
+Tauri prints a "Cross-platform compilation is experimental" warning. The
+resulting binary is a valid PE32+ x86-64 GUI executable. Test on a real
+Windows host before shipping — the cross-compile can't smoke-test the UI.
 
 ## Project layout
 
 ```
 markdown-viewer/
+├── MarkdownViewer.exe            # pre-built standalone (gitignored)
+├── MarkdownViewer-Setup.exe      # pre-built NSIS installer (gitignored)
 ├── src/                          # frontend (no bundler)
 │   ├── index.html
 │   ├── main.js
@@ -87,8 +119,11 @@ markdown-viewer/
 │       ├── markdown-it-footnote.js
 │       ├── highlight.min.js
 │       └── github.min.css
+├── scripts/
+│   └── make_icons.py             # generates src-tauri/icons/* via Pillow
 └── src-tauri/
     ├── Cargo.toml
+    ├── Cargo.lock
     ├── build.rs
     ├── tauri.conf.json
     ├── capabilities/default.json
@@ -119,11 +154,12 @@ Never bold the serif.
 
 ## Performance targets
 
-| Target          | Aim          |
-| --------------- | ------------ |
-| `.exe` size     | < 15 MB      |
-| Cold start      | < 500 ms     |
-| Idle RAM        | < 100 MB     |
+| Target          | Aim          | Measured                         |
+| --------------- | ------------ | -------------------------------- |
+| `.exe` size     | < 15 MB      | **3.7 MB** (standalone)          |
+| Installer size  | n/a          | **3.0 MB** (NSIS, compressed)    |
+| Cold start      | < 500 ms     | not yet measured on Windows      |
+| Idle RAM        | < 100 MB     | not yet measured on Windows      |
 
 Tauri's release profile is configured with `lto = true`, `opt-level = "s"`,
 `codegen-units = 1`, and `strip = true` to hit the size target.
